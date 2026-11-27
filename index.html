@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>ALG Ops Hub sign-in</title>
+<!-- Sign-in and approval page for the ALG Ops Hub Claude connector (Supabase OAuth 2.1 server, Nov 27 2026).
+     Static: it holds only the project address and the PUBLIC (publishable) key, the same ones inside the hub installer.
+     Supabase sends people here with ?authorization_id=...; they sign in with their hub login and approve Claude. -->
+<style>
+:root{color-scheme:light;--bg:oklch(0.968 0.005 265);--paper:oklch(0.998 0.001 265);--ink:oklch(0.23 0.025 265);--mut:oklch(0.53 0.016 265);
+  --line:oklch(0.86 0.009 265);--acc:oklch(0.5 0.17 272);--acc-hover:oklch(0.45 0.17 272);--on-acc:oklch(0.99 0.005 272);--navy:oklch(0.27 0.05 265);
+  --brass:oklch(0.66 0.1 75);--crit:oklch(0.53 0.17 28);--crit-bg:oklch(0.962 0.024 28);--sunken:oklch(0.962 0.006 265)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:oklch(0.17 0.012 265);--paper:oklch(0.21 0.013 265);--ink:oklch(0.94 0.008 265);
+  --mut:oklch(0.7 0.014 265);--line:oklch(0.36 0.015 265);--acc:oklch(0.68 0.15 272);--acc-hover:oklch(0.74 0.14 272);--on-acc:oklch(0.17 0.03 272);
+  --navy:oklch(0.85 0.04 265);--crit:oklch(0.72 0.15 28);--crit-bg:oklch(0.28 0.06 28);--sunken:oklch(0.19 0.012 265)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:var(--bg);color:var(--ink);
+  font:15px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif}
+.card{width:100%;max-width:400px;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:28px}
+.mark{display:flex;align-items:center;gap:10px;margin-bottom:20px;font-weight:650;letter-spacing:.01em}
+.mark i{width:30px;height:30px;border-radius:8px;background:var(--navy);display:grid;place-items:center;color:var(--brass);font-style:normal;font-size:14px}
+h1{font-size:20px;line-height:1.3;margin:0 0 6px}
+p{margin:0 0 16px;color:var(--mut)}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}
+input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
+input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button{width:100%;margin-top:18px;padding:11px 14px;border:0;border-radius:8px;background:var(--acc);color:var(--on-acc);font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:var(--acc-hover)}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);margin-top:10px}
+button:disabled{opacity:.6;cursor:default}
+ul{margin:0 0 4px;padding:12px 14px 12px 32px;background:var(--sunken);border-radius:8px;color:var(--ink);font-size:14px}
+li+li{margin-top:4px}
+.who{font-size:13px;color:var(--mut);margin-top:16px}
+.err{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--crit-bg);color:var(--crit);font-size:14px}
+.small{font-size:12px;color:var(--mut);margin-top:14px;word-break:break-all}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="card" aria-live="polite">
+  <div class="mark"><i aria-hidden="true">A</i>ALG Ops Hub</div>
+
+  <section id="loading"><p>Loading…</p></section>
+
+  <form id="login" hidden>
+    <h1>Sign in to connect Claude</h1>
+    <p>Use the same email and password as the Ops Hub app.</p>
+    <label for="em">Email</label><input id="em" type="email" autocomplete="username" required>
+    <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+    <button id="go" type="submit">Sign in</button>
+  </form>
+
+  <section id="consent" hidden>
+    <h1 id="ask">Let Claude use the Ops Hub?</h1>
+    <p>Claude will work in the hub as you, with your own permissions:</p>
+    <ul>
+      <li>Read tasks, meetings, orders, POs, shipments, post-launch cards, the catalog and company health</li>
+      <li>Add and update tasks, meetings and post-launch steps, when you ask it to</li>
+    </ul>
+    <p class="small" id="dest"></p>
+    <button id="yes" type="button">Allow</button>
+    <button id="no" type="button" class="ghost">Deny</button>
+    <div class="who" id="who"></div>
+  </section>
+
+  <section id="stop" hidden><h1 id="stopT">Something is missing</h1><p id="stopP"></p></section>
+  <div class="err" id="err" role="alert"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
+<script>
+(function () {
+  // Never inside another page (clickjacking): the approval must be a real, visible click on this page.
+  if (window.top !== window.self) { document.body.textContent = 'Open this page in its own tab.'; return; }
+  var SUPABASE_URL = 'https://pivuhyhfqdujldgqdmco.supabase.co';
+  var PUBLIC_KEY = 'sb_publishable_EQpqagVe33AmnoRsrHuzNw_ogwt87FH';   // public key, same as in the hub installer
+  // The only places an approval may go: Claude's connector callbacks (claude.ai and claude.com), exact match.
+  var CLAUDE_RETURN = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
+  var $ = function (id) { return document.getElementById(id); };
+  var show = function (id) { ['loading', 'login', 'consent', 'stop'].forEach(function (s) { $(s).hidden = s !== id; }); };
+  var err = function (m) { $('err').textContent = m; $('err').style.display = m ? 'block' : 'none'; };
+  var stop = function (t, p) { $('stopT').textContent = t; $('stopP').textContent = p; show('stop'); };
+
+  var id = new URLSearchParams(location.search).get('authorization_id');
+  if (!id) return stop('Start from Claude', 'This page opens by itself when you connect the ALG Ops Hub in Claude (Settings › Connectors).');
+  if (!window.supabase) return stop('Could not load', 'The sign-in library did not load. Check your connection and reload.');
+  var sb = window.supabase.createClient(SUPABASE_URL, PUBLIC_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+
+  function go(url) {
+    var u; try { u = new URL(url); } catch (e) { return err('The return address is not valid.'); }
+    if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') return err('The return address is not secure.');
+    location.assign(u.href);
+  }
+
+  async function consent() {
+    show('loading'); err('');
+    var r = await sb.auth.oauth.getAuthorizationDetails(id);
+    if (r.error || !r.data) return stop('This link expired', 'Go back to Claude and press Connect again. (' + ((r.error && r.error.message) || 'no request') + ')');
+    var d = r.data;
+    // Anyone can register an app (dynamic registration) and call it "Claude". What cannot be faked is where the
+    // approval is sent: only Claude's own return addresses may get one. Anything else is refused here and denied.
+    var target = ''; try { target = new URL(d.redirect_uri || d.redirect_url || '').origin + new URL(d.redirect_uri || d.redirect_url || '').pathname; } catch (e) {}
+    if (CLAUDE_RETURN.indexOf(target) < 0) {
+      try { await sb.auth.oauth.denyAuthorization(id, { skipBrowserRedirect: true }); } catch (e) {}
+      return stop('Not Claude', 'This request does not come from Claude (it would send your access to ' + (target || 'an unknown address') + '). It was refused. Tell Mey.');
+    }
+    if (!d.authorization_id && d.redirect_url) return go(d.redirect_url);   // already approved before
+    var u = (await sb.auth.getUser()).data.user;
+    $('ask').textContent = 'Let Claude use the Ops Hub?';
+    $('dest').textContent = 'You will go back to ' + new URL(target).host + ' (app id ' + ((d.client && d.client.client_id) || '?') + ').';
+    $('who').textContent = 'Signed in as ' + (u && u.email ? u.email : '') + ' · ';
+    var out = document.createElement('a'); out.href = '#'; out.textContent = 'not you?';
+    out.onclick = async function (e) { e.preventDefault(); await sb.auth.signOut(); show('login'); };
+    $('who').appendChild(out);
+    show('consent');
+  }
+
+  async function decide(allow) {
+    $('yes').disabled = $('no').disabled = true; err('');
+    var r = allow ? await sb.auth.oauth.approveAuthorization(id, { skipBrowserRedirect: true }) : await sb.auth.oauth.denyAuthorization(id, { skipBrowserRedirect: true });
+    if (r.error || !r.data) { $('yes').disabled = $('no').disabled = false; return err((r.error && r.error.message) || 'That did not work. Try again.'); }
+    go(r.data.redirect_url);
+  }
+  $('yes').onclick = function () { decide(true); };
+  $('no').onclick = function () { decide(false); };
+
+  $('login').onsubmit = async function (e) {
+    e.preventDefault(); err(''); $('go').disabled = true;
+    var r = await sb.auth.signInWithPassword({ email: $('em').value.trim(), password: $('pw').value });
+    $('go').disabled = false;
+    if (r.error) return err(r.error.message === 'Invalid login credentials' ? 'That email and password do not match a hub login.' : r.error.message);
+    $('pw').value = '';
+    consent();
+  };
+
+  sb.auth.getSession().then(function (s) { if (s.data.session) consent(); else show('login'); });
+})();
+</script>
+</body>
+</html>
